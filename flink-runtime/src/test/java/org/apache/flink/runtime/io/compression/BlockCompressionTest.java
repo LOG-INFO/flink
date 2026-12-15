@@ -22,8 +22,10 @@ import org.apache.flink.configuration.NettyShuffleEnvironmentOptions.Compression
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.stream.Stream;
 
 import static org.apache.flink.runtime.io.compression.CompressorUtils.HEADER_LENGTH;
@@ -49,6 +51,30 @@ class BlockCompressionTest {
         runByteBufferTest(factory, false, 16);
         runByteBufferTest(factory, true, 32768);
         runByteBufferTest(factory, true, 16);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testLz4RejectsShortOutput(boolean direct) {
+        Lz4BlockCompressor compressor = new Lz4BlockCompressor();
+        Lz4BlockDecompressor decompressor = new Lz4BlockDecompressor();
+        byte[] uncompressed = new byte[32];
+        byte[] compressed = new byte[compressor.getMaxCompressedSize(uncompressed.length)];
+        int inputLength = compressor.compress(uncompressed, 0, uncompressed.length, compressed, 0);
+        int declaredLength = uncompressed.length + 1;
+        ByteBuffer.wrap(compressed).order(ByteOrder.LITTLE_ENDIAN).putInt(4, declaredLength);
+
+        if (direct) {
+            ByteBuffer input = ByteBuffer.allocateDirect(inputLength);
+            input.put(compressed, 0, inputLength).flip();
+            ByteBuffer output = ByteBuffer.allocateDirect(declaredLength);
+            assertThatThrownBy(() -> decompressor.decompress(input, 0, inputLength, output, 0))
+                    .isInstanceOf(BufferDecompressionException.class);
+        } else {
+            byte[] output = new byte[declaredLength];
+            assertThatThrownBy(() -> decompressor.decompress(compressed, 0, inputLength, output, 0))
+                    .isInstanceOf(BufferDecompressionException.class);
+        }
     }
 
     private void runArrayTest(BlockCompressionFactory factory, int originalLen) {

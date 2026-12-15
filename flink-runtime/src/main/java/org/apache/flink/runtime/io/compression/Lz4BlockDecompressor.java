@@ -20,7 +20,7 @@ package org.apache.flink.runtime.io.compression;
 
 import net.jpountz.lz4.LZ4Exception;
 import net.jpountz.lz4.LZ4Factory;
-import net.jpountz.lz4.LZ4FastDecompressor;
+import net.jpountz.lz4.LZ4SafeDecompressor;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -37,10 +37,10 @@ import static org.apache.flink.runtime.io.compression.CompressorUtils.validateLe
  */
 public class Lz4BlockDecompressor implements BlockDecompressor {
 
-    private final LZ4FastDecompressor decompressor;
+    private final LZ4SafeDecompressor decompressor;
 
     public Lz4BlockDecompressor() {
-        this.decompressor = LZ4Factory.fastestInstance().fastDecompressor();
+        this.decompressor = LZ4Factory.fastestInstance().safeDecompressor();
     }
 
     @Override
@@ -64,12 +64,17 @@ public class Lz4BlockDecompressor implements BlockDecompressor {
         }
 
         try {
-            final int compressedLen2 =
+            final int written =
                     decompressor.decompress(
-                            src, prevSrcOff + HEADER_LENGTH, dst, prevDstOff, originalLen);
-            if (compressedLen != compressedLen2) {
+                            src,
+                            prevSrcOff + HEADER_LENGTH,
+                            compressedLen,
+                            dst,
+                            prevDstOff,
+                            originalLen);
+            if (written != originalLen) {
                 throw new BufferDecompressionException(
-                        "Input is corrupted, unexpected compressed length.");
+                        "Input is corrupted, unexpected uncompressed length.");
             }
             src.position(prevSrcOff + compressedLen + HEADER_LENGTH);
             dst.position(prevDstOff + originalLen);
@@ -97,9 +102,10 @@ public class Lz4BlockDecompressor implements BlockDecompressor {
         }
 
         try {
-            final int compressedLen2 =
-                    decompressor.decompress(src, srcOff + HEADER_LENGTH, dst, dstOff, originalLen);
-            if (compressedLen != compressedLen2) {
+            final int written =
+                    decompressor.decompress(
+                            src, srcOff + HEADER_LENGTH, compressedLen, dst, dstOff, originalLen);
+            if (written != originalLen) {
                 throw new BufferDecompressionException("Input is corrupted");
             }
         } catch (LZ4Exception e) {
